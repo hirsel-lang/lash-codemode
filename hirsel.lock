@@ -1,0 +1,110 @@
+# hirsel.lock: written by hirsel; do not edit.
+version = 2
+
+[[package]]
+id = "hirsel.ai/h2@4"
+version = "4.1.0"
+root = "sha256:c1ec9704ffedb1d5e46f990e6f64d2861cd09aeb644a31f83052eec40586cd97"
+source = "via:runner@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/h3@1"
+version = "1.0.0"
+root = "sha256:58ec4f421318afbed74bac79ecc203c318e3b6614565256cfd2f890a4f1a0389"
+source = "via:runner@1"
+edges = ["hirsel.ai/quic@1", "std@1"]
+
+[[package]]
+id = "hirsel.ai/js@1"
+version = "1.0.0"
+root = "sha256:41e5ca6bd3f1375d7daf17cf5325744e12c75727075fc32599f8e899d5874860"
+source = "git:https://github.com/hirsel-lang/js#89cfbacbf0ecc8e8a22e47c2e63bfdd401712ee4"
+edges = ["hirsel.ai/regex@2", "std@1"]
+
+[[package]]
+id = "hirsel.ai/jsonschema@1"
+version = "1.0.1"
+root = "sha256:bc70c12a41cfec2bbdf03a7b8abbea0c20104d480eada043e47f8d8a3332e055"
+source = "via:hirsel.ai/lash@1"
+edges = ["hirsel.ai/regex@2", "std@1"]
+
+[[package]]
+id = "hirsel.ai/lash@1"
+version = "1.0.0"
+root = "sha256:ddc69d8238b5388333af7b17162d40a5c28fe8c771591e62c491b6c70d4f986b"
+source = "git:https://github.com/hirsel-lang/lash#44e63315467886e44903c1e28888d5362855a48c/harness"
+edges = ["hirsel.ai/jsonschema@1", "hirsel.ai/mcp@1", "hirsel.ai/s3@1", "hirsel.ai/search@1", "platform@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/lash_codemode@1"
+version = "1.0.0"
+source = "member:."
+edges = ["hirsel.ai/js@1", "hirsel.ai/lash@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/mcp@1"
+version = "1.0.0"
+root = "sha256:9ac8137bf98b9b43697075f4426c66c727f90b211fa4c67c4b74e8a258dac313"
+source = "via:hirsel.ai/lash@1"
+edges = ["jwtbind@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/quic@1"
+version = "1.0.0"
+root = "sha256:f1b60d02e9a3874f15867df797332a12624b96b4da204a1ce30ee51bddce1939"
+source = "via:hirsel.ai/h3@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/regex@2"
+version = "2.0.1"
+root = "sha256:1d7ed4deb338d7b408bcecb205b8e67e803a63081634b15dd8aceafd13c2047f"
+source = "via:hirsel.ai/js@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/s3@1"
+version = "1.0.0"
+root = "sha256:4d56ab6b0314f041cb9911078f6f592d4abc9fe9dbfa0286ce38fd9a95d44e40"
+source = "via:hirsel.ai/lash@1"
+edges = ["std@1"]
+
+[[package]]
+id = "hirsel.ai/search@1"
+version = "1.0.0"
+root = "sha256:9a8811434f4fcb923b9c173c7f833536c572cdf7326863f2909bbfd2fd87f619"
+source = "via:hirsel.ai/lash@1"
+edges = ["hirsel.ai/vector@1", "std@1", "store@1"]
+
+[[package]]
+id = "hirsel.ai/vector@1"
+version = "1.0.0"
+root = "sha256:95091bfbfa0b430d2819997ecb8fcac48aaba94c214141c00874ba4cd3daca50"
+source = "via:hirsel.ai/search@1"
+edges = ["std@1", "store@1"]
+
+[[package]]
+id = "jwtbind@1"
+source = "toolchain"
+edges = ["runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "platform@1"
+source = "toolchain"
+edges = ["hirsel.ai/s3@1", "runner@1", "std@1", "store@1"]
+
+[[package]]
+id = "runner@1"
+source = "toolchain"
+edges = ["hirsel.ai/h2@4", "hirsel.ai/h3@1", "hirsel.ai/quic@1", "hirsel.ai/s3@1", "std@1", "store@1"]
+
+[[package]]
+id = "std@1"
+source = "toolchain"
+edges = []
+
+[[package]]
+id = "store@1"
+source = "toolchain"
+edges = ["hirsel.ai/s3@1", "std@1"]

@@ -1,0 +1,270 @@
+type App: shareable + send {
+    scripts: Tables,
+    writes: store.Table[u64, u64]
+}
+
+type LawHandles: shareable + send {
+    lash: lash.Handles,
+    app: App
+}
+
+type Grants: send {
+    h: LawHandles,
+    attempt: runner.TriggerContext,
+    clock: Clock
+}
+
+fn schema(mut d: store.Declare) -> Result[LawHandles, store.Error] {
+    let mut h = lash.declare_tables(mut d)?
+    let scripts = install(mut d, mut h)?
+    let rows = store.declare_table(mut d, "law.writes", std.codec.key_u64(), std.codec.of_u64())?
+    let writes = store.finish(mut d, take rows)?
+    Ok(LawHandles(lash: take h, app: App(scripts: take scripts, writes: writes)))
+}
+
+fn harness(h: LawHandles) -> lash.Handles {
+    clone(h.lash)
+}
+
+fn grant(clock: Clock, h: LawHandles, ctx: runner.TriggerContext) -> Result[Grants, Capacity] {
+    Ok(Grants(h: clone(h), attempt: runner.share_trigger_context(ctx), clock: clock))
+}
+
+fn wiring() -> Result[lash.Wiring, lash.Refused] {
+    let mut w = lash.wiring(code.describe(wake_law), code.describe(effect_law))?
+    let driver = runner.triggers.granted(code.describe(drive_law)) ?=> |_| Storage
+    lash.allow_child_driver(mut w, driver)?
+    Ok(take w)
+}
+
+fn echo(mut tx: store.Tx, h: lash.Handles, app: App, invoked: lash.Invoke) -> Result[lash.Reply,
+    lash.Fault] {
+    let count = match store.fetch(tx, app.writes, 0u64) ?=> |_| Unavailable {
+        Some(previous) => previous,
+        None => 0u64,
+    }
+    store.put(mut tx, app.writes, 0u64, count + 1u64) ?=> |_| Unavailable
+    Ok(Now(clone(invoked.args)))
+}
+
+fn tool_law(mut tx: store.Tx, h: lash.Handles, app: App, invoked: lash.Invoke) -> Result[lash.Reply,
+    lash.Fault] {
+    let w = wiring() ?=> |_| Unavailable
+    let driver = runner.triggers.granted(code.describe(drive_law)) ?=> |_| Unavailable
+    start(mut tx, h, app.scripts, w, invoked, default_policy(), driver)
+}
+
+fn law_agent(app: App) -> lash.Agent[Grants, App] {
+    let wiring_app: App = clone(app)
+    let mut a = lash.agent("codemode-law", "scripted", code.describe(model_law), take wiring_app)
+    list.push(mut a.tools, tool(code.describe(tool_law)))
+    list.push(mut a.tools, lash.inside("echo.name", "echo a JSON object", "{\"type\":\"object\"}",
+        code.describe(echo)))
+    a.presenter = Some(code.describe(standard_presentation))
+    a
+}
+
+const SCRIPT: String =
+    "const ids: number[] = [17, 29]; const values = await Promise.all(ids.map(n => tools[\"echo.name\"]({n}))); console.info(\"replies\", values.length); return values.map(x => x.n);"
+
+const FAILING_SCRIPT: String =
+    "await tools[\"echo.name\"]({n: 31}); console.warn(\"committed\"); throw new Error(\"after write\");"
+
+fn model_law(g: Grants, take r: lash.Request, mut draft: Option[lash.preview.Source]) -> Result[
+    lash.Answer, lash.ModelFault] waits {
+    if let Error(_) = runner.trigger_boundary(g.attempt) {
+        return Error(Rejected("model fence"))
+    }
+    let used = lash.Usage(input: 10u64, output: 5u64, cache_read: 0u64, cache_write: 0u64,
+        reasoning: 0u64)
+    let mut reports = 0u64
+    for message in r.messages {
+        match message {
+            ToolResult("script", Returned(Inline(raw)), shown) if reports == 0u64 && shows_reply(
+                raw, shown) => {
+                reports += 1u64
+            },
+            ToolResult("failure", Failed(raw), shown) if reports == 1u64 && shows_failure(raw,
+                shown) => {
+                reports += 1u64
+            },
+            ToolResult(_, _, _) => return Error(Rejected("unexpected Code Mode envelope")),
+            _ => (),
+        }
+    }
+    if reports == 2u64 {
+        return Ok(lash.Answer(text: "finished", calls: list.new(), stop: "end", usage: used))
+    }
+    if reports != 0u64 {
+        return Error(Rejected("a Code Mode report is missing"))
+    }
+    Ok(lash.Answer(text: "",
+        calls: [script_call("script", SCRIPT), script_call("failure", FAILING_SCRIPT)],
+        stop: "tool_use", usage: used))
+}
+
+fn script_call(id: String, source: String) -> lash.Call {
+    let mut args = string.new()
+    std.json.write(mut args, false, scoped fn(writer, mut out) {
+        string.push(mut out, "{\"code\":")
+        std.json.write_string_value(writer, mut out, source)
+        string.push(mut out, "}")
+    })
+    lash.Call(id: clone(id), name: TOOL_NAME, args: Inline(string.into_bytes(take args)))
+}
+
+fn shows_reply(raw: Bytes, shown: lash.Presented) -> bool {
+    if shown.error || string.as_bytes(shown.text) != raw {
+        return false
+    }
+    string.contains(shown.text, "\"value\":[17,29]") && string.contains(shown.text,
+        "\"logs\":[{\"level\":\"info\",\"text\":\"replies 2\"}]") && string.contains(shown.text,
+        "\"ok\":true") && string.contains(shown.text, "\"calls\":2")
+}
+
+fn shows_failure(raw: String, shown: lash.Presented) -> bool {
+    shown.error && raw == shown.text && string.contains(raw, "\"ok\":false") && string.contains(raw,
+        "\"value\":null") && string.contains(raw, "\"kind\":\"runtime\"") && string.contains(raw,
+        "\"calls\":1") && string.contains(raw,
+        "\"logs\":[{\"level\":\"warn\",\"text\":\"committed\"}]")
+}
+
+fn wake_law(mut tx: store.Tx, h: LawHandles, caller: store.Caller, take wake: runner.park.ParkId) ->
+    Result[(), lash.Refused] {
+    lash.advance_park(mut tx, h.lash, law_agent(h.app), wiring()?, take wake)
+}
+
+fn settle_law(mut tx: store.Tx, h: LawHandles, attempt: runner.triggers.Attempt,
+    take receipt: lash.Settle) -> Result[lash.Filed, store.Error] {
+    let w = wiring() ?=> |_| Missing("codemode law wiring")
+    lash.settle(mut tx, h.lash, law_agent(h.app), w, attempt, take receipt)
+}
+
+fn effect_law(g: Grants, caller: store.Caller, take key: lash.EffectKey) -> Result[lash.Worked,
+    Capacity] waits {
+    lash.effect(g.attempt, g.h.lash, g, take key, law_agent(g.h.app), code.describe(settle_law),
+        None)
+}
+
+fn drive_law(g: Grants, caller: store.Caller, take key: lash.EffectKey) -> Result[lash.Worked,
+    Capacity] waits {
+    Ok(drive(g.attempt, g.clock, code.describe(driver_law), key))
+}
+
+fn driver_law(mut tx: store.Tx, h: LawHandles, attempt: runner.triggers.Attempt,
+    take ask: DriverAsk) -> Result[DriverReply, store.Error] {
+    let w = wiring() ?=> |_| Missing("codemode driver law wiring")
+    advance(mut tx, h.lash, h.app.scripts, law_agent(h.app), w, code.describe(tool_law), attempt,
+        take ask)
+}
+
+const WORK_BYTES: u64 = 33554432u64
+
+const CALL_BYTES: u64 = 1048576u64
+
+const CALL_STEPS: u64 = 4194304u64
+
+fn place(mut r: runner.Registry[Grants, LawHandles]) -> Result[(), runner.RegisterError] {
+    lash.register_standard(mut r, code.describe(wake_law), code.describe(effect_law),
+        code.describe(settle_law), harness, CALL_BYTES, CALL_STEPS)?
+    runner.granted(mut r, code.describe(drive_law), WORK_BYTES, CALL_STEPS)?
+    register(mut r, code.describe(driver_law), CALL_BYTES, CALL_STEPS)
+}
+
+@test
+fn test_codemode_tool(parent: Dir, clock: Clock, random: Random, tasks: Tasks, net: Net,
+    telemetry: Telemetry) -> Result[(), String] waits {
+    let mut name = string.with_capacity(32u64)
+    let dir = host.mkdtemp(parent, mut name) ?=> |_| "class law directory"
+    let settings = runner.triggers.law_options()
+    let mut db = store.open(tasks, dir, clock, random, settings) ?=> |_| "open law store"
+    let h = store.bind_declaration(mut db, Migrate, schema) ?=> |_| "declare law store"
+    let start_run = store.run(mut db, None, store.copy_env(h), fn(mut tx, handles) -> Result[(),
+        lash.Refused] {
+        let caller = store.Caller(issuer: 1u8, subject: b"law")
+        lash.open_session(mut tx, handles.lash, "scripted", All)?
+        lash.set_reader(mut tx, handles.lash, caller, true)?
+        let _ = lash.submit(mut tx, handles.lash, law_agent(handles.app), wiring()?, caller,
+            NextTurn, lash.Submit(client_key: "test", text: "run the script"))?
+        Ok(())
+    }) ?=> |_| "seed law store"
+    let Committed(saved) = take start_run else {
+        return Error("the script's turn was refused")
+    }
+    store.durable(mut db, saved.ticket) ?=> |_| "durable seed"
+    store.close(take db) ?=> |_| "close seed"
+    let w = wiring() ?=> |_| "find law wiring"
+    let trig = runner.TriggerConfig(entries: lash.entries(w),
+        author: store.Caller(issuer: 0u8, subject: list.new()))
+    let mint: runner.Mint[Clock, LawHandles, runner.TriggerContext, Grants] = runner.Mint(
+        seed: clock, mint: grant, mint_bytes: 65536u64, mint_steps: runner.DEFAULT_STEPS)
+    let grants: runner.Grants[Grants, LawHandles, Clock] = runner.Grants(attempt: Some(take mint),
+        call: None, claim: None, bind: None)
+    let mut wire = runner.wire_defaults(65536u64, std.http_origin.native_origin())
+    wire.n_pool = 4194304u64
+    let mut sizes: store.Settings = clone(settings.settings)
+    sizes.checkpoint_bytes = Some(4194304u64)
+    let cfg: runner.PlaceConfig[Grants, LawHandles, Clock, ()] = runner.PlaceConfig(startup: None,
+        backing: runner.disk_backing(dir), sizes: take sizes, selection: Reopen,
+        place: code.describe(place), n_place: 1048576u64, schema: code.describe(schema),
+        session: take wire, max_sessions: 1u64, proxies: list.new(),
+        publisher_bytes: Some(1048576u64), listen: Network(std.net.localhost(0u16)), net: net,
+        tasks: tasks, clock: clock, random: random, telemetry: telemetry,
+        stop: runner.Stop(lag_ms: 0u64, grace_ms: 200u64), wire: None, grants: Some(take grants),
+        triggers: Some(take trig), idle: Some(300u64), http: None, members: None)
+    let (to, stopped): (Sender[()], Receiver[()]) = channel.new(1u64)
+    let result_status = runner.status_root() ?=> |_| "law status root"
+    let ran = runner.operate(take cfg, take stopped, result_status, None)
+    let _ = take to
+    if let Error(problem) = ran {
+        return Error(runner.start_text(problem))
+    }
+    let mut reopened = store.open(tasks, dir, clock, random, settings) ?=> |_| "reopen law store"
+    let handles = store.bind_declaration(mut reopened, Open, schema) ?=> |_| "bind law store"
+    let reader = store.reader(reopened, store.READER_PIN_MIN) ?=> |_| "law reader"
+    let snap = store.snapshot(reopened)
+    let run = store.get(reader, snap, handles.lash.runs, 0u64) ?=> |_| "run receipt"
+    let reply = store.get(reader, snap, handles.lash.entries, 5u64) ?=> |_| "answer receipt"
+    let writes = store.get(reader, snap, handles.app.writes, 0u64) ?=> |_| "write count"
+    let _ = take snap
+    let _ = take reader
+    store.close(take reopened) ?=> |_| "close after law"
+    std.dir.remove_all(parent, name) ?=> |_| "cleanup law directory"
+    if let (Some(row), Some(Assistant(answer)), Some(3u64)) = (run, reply, writes) {
+        if let Finished(Answered) = row.phase {
+            if answer.text == "finished" {
+                return Ok(())
+            }
+        }
+    }
+    Error("the model did not receive a successful Code Mode result")
+}
+
+@test
+fn test_input_checks() -> Result[(), String] {
+    for invalid in [b"{\"code\":\"ok\",\"code\":\"second\"}", b"{\"code\":\"ok\",\"extra\":1}",
+        b"{\"code\":\"\xff\"}", b"{\"code\":\"\"}"] {
+        if let Error(outcome) = decode_source(invalid, SOURCE_BYTES) {
+            if let Some(diagnostic) = outcome.error {
+                if diagnostic.kind == Input && outcome.usage.steps == 0u64 {
+                    continue
+                }
+            }
+        }
+        return Error("invalid input reached the engine")
+    }
+    let mut text = string.from("{\"code\":\"")
+    for _ in 0u64 .. 4097u64 {
+        string.push(mut text, "é")
+    }
+    string.push(mut text, "\"}")
+    if let Error(outcome) = decode_source(string.as_bytes(text), SOURCE_BYTES) {
+        if let Some(diagnostic) = outcome.error {
+            if diagnostic.kind == Limit && diagnostic.limit == Some(Source) &&
+                outcome.usage.steps == 0u64 {
+                return Ok(())
+            }
+        }
+    }
+    Error("the UTF-8 byte limit was not enforced before compilation")
+}

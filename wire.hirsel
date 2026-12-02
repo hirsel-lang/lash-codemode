@@ -1,0 +1,207 @@
+const SOURCE_BYTES: u64 = 8192u64
+
+const ENVELOPE_BYTES: u64 = 32768u64
+
+pub fn defaults() -> js.CellLimits {
+    js.CellLimits(steps: 1000000u64, charged_bytes: 8388608u64, source_bytes: SOURCE_BYTES,
+        depth: 64u32, calls: 8u32, wire_bytes: 16384u64, result_bytes: 16384u64, log_bytes: 8192u64,
+        log_count: 64u32, diagnostic_bytes: 4096u64, diagnostic_frames: 12u32)
+}
+
+fn zero_usage() -> js.CellUsage {
+    js.CellUsage(steps: 0u64, peak_bytes: 0u64, result_bytes: 0u64, log_bytes: 0u64, calls: 0u32)
+}
+
+fn refuse(kind: js.ErrorKind, label: String, message: String, limit: Option[js.LimitKind]) ->
+    js.CellOutcome {
+    js.CellOutcome(value_json: None, logs: list.new(), error: Some(js.CellError(kind: kind,
+        name: clone(label), message: clone(message), site: None, stack: list.new(), limit: limit,
+        child: None)), usage: zero_usage(),
+        truncation: js.CellTruncation(logs: false, diagnostic: false))
+}
+
+fn decode_source(raw: Bytes, policy_limit: u64) -> Result[String, js.CellOutcome] {
+    let bad = "Pass one JSON object with exactly one nonempty code string."
+    let Ok(input) = string.from_utf8(clone(raw)) else {
+        return Error(refuse(Input, "InputError", "The code argument must be UTF-8.", None))
+    }
+    let decoded = std.json.decode(input, fn(text: String, mut cursor: std.json.Cursor) -> Result[
+        Option[String], std.json.Error] {
+        std.json.record_of(text, mut cursor, None, fn(key: String, body: String,
+            mut field: std.json.Cursor, mut source: Option[String]) -> Result[(), std.json.Error] {
+            if key != "code" {
+                return Error(Syntax(0u64))
+            }
+            if let Some(_) = source {
+                return Error(Syntax(0u64))
+            }
+            let mut value = string.new()
+            std.json.read_string(mut value, body, mut field)?
+            source = Some(take value)
+            Ok(())
+        })
+    })
+    let Ok(Some(take source)) = take decoded else {
+        return Error(refuse(Input, "InputError", bad, None))
+    }
+    let length = string.byte_len(source)
+    if length == 0u64 {
+        return Error(refuse(Input, "InputError", bad, None))
+    }
+    if length > order.min(SOURCE_BYTES, policy_limit) {
+        return Error(
+            refuse(Limit, "LimitError", "The source exceeds the UTF-8 byte limit.", Some(Source)))
+    }
+    Ok(take source)
+}
+
+type EnvelopeUsage: codec {
+    steps: u64,
+    peakBytes: u64,
+    resultBytes: u64,
+    logBytes: u64,
+    calls: u32
+}
+
+type EnvelopeSite: codec {
+    file: String,
+    line: u32,
+    column: u32,
+    startByte: u32,
+    endByte: u32
+}
+
+type EnvelopeFrame: codec {
+    function: String,
+    site: EnvelopeSite,
+    async: bool
+}
+
+type EnvelopeChild: codec {
+    id: u64,
+    name: String,
+    status: String
+}
+
+type EnvelopeError: codec {
+    kind: String,
+    name: String,
+    message: String,
+    site: Option[EnvelopeSite],
+    stack: List[EnvelopeFrame],
+    limit: Option[String],
+    child: Option[EnvelopeChild]
+}
+
+fn error_kind(kind: js.ErrorKind) -> String {
+    match kind {
+        Input => "input",
+        Syntax => "syntax",
+        Runtime => "runtime",
+        Serialization => "serialization",
+        Tool => "tool",
+        Limit => "limit",
+        Unresolved => "unresolved",
+        Deadline => "deadline",
+        Cancelled => "cancelled",
+        Revoked => "revoked",
+        Incompatible => "incompatible",
+        Diverged => "diverged",
+        Interrupted => "interrupted",
+        Internal => "internal",
+    }
+}
+
+fn limit_kind(kind: js.LimitKind) -> String {
+    match kind {
+        Source => "source",
+        Steps => "steps",
+        ChargedBytes => "bytes",
+        Depth => "depth",
+        ResultBytes => "result",
+        Calls => "calls",
+        Wire => "wire",
+    }
+}
+
+fn status_text(state: js.ChildStatus) -> String {
+    match state {
+        Failed => "failed",
+        Denied => "denied",
+        Gone => "gone",
+        InDoubt => "in_doubt",
+    }
+}
+
+fn site(viewed: js.CellSite) -> EnvelopeSite {
+    EnvelopeSite(file: clone(viewed.file), line: viewed.line, column: viewed.column,
+        startByte: viewed.start_byte, endByte: viewed.end_byte)
+}
+
+fn shown_error(diagnostic: js.CellError) -> EnvelopeError {
+    let mut frames: List[EnvelopeFrame] = list.new()
+    for frame in diagnostic.stack {
+        list.push(mut frames, EnvelopeFrame(function: clone(frame.function), site: site(frame.site),
+            async: frame.is_async))
+    }
+    let source = match diagnostic.site {
+        Some(found) => Some(site(found)),
+        None => None,
+    }
+    let limit = match diagnostic.limit {
+        Some(kind) => Some(limit_kind(kind)),
+        None => None,
+    }
+    let child = match diagnostic.child {
+        Some(failure) => Some(EnvelopeChild(id: failure.id, name: clone(failure.name),
+            status: status_text(failure.status))),
+        None => None,
+    }
+    EnvelopeError(kind: error_kind(diagnostic.kind), name: clone(diagnostic.name),
+        message: clone(diagnostic.message), site: take source, stack: take frames,
+        limit: take limit, child: take child)
+}
+
+fn append_typed[T: codec](mut out: String, payload: T, mut scratch: Bytes) -> Result[(), ()] {
+    let format: std.json.Format[T] = std.json.interop() ?=> |_| ()
+    std.json.push_typed(mut out, format, payload, mut scratch) ?=> |_| ()
+    Ok(())
+}
+
+fn envelope(outcome: js.CellOutcome) -> Result[String, ()] {
+    let mut out = string.with_capacity(512u64)
+    let mut scratch: Bytes = list.new()
+    let er = match outcome.error {
+        Some(problem) => Some(shown_error(problem)),
+        None => None,
+    }
+    if let Some(_) = er {
+        string.push(mut out, "{\"version\":1,\"ok\":false,\"value\":null")
+    } else {
+        string.push(mut out, "{\"version\":1,\"ok\":true,\"value\":")
+        match outcome.value_json {
+            Some(data) => {
+                let Some(value) = string.view_utf8(data) else {
+                    return Error(())
+                }
+                string.push(mut out, value)
+            },
+            None => string.push(mut out, "null"),
+        }
+    }
+    string.push(mut out, ",\"logs\":")
+    append_typed(mut out, outcome.logs, mut scratch)?
+    string.push(mut out, ",\"truncation\":")
+    append_typed(mut out, outcome.truncation, mut scratch)?
+    string.push(mut out, ",\"usage\":")
+    let use = outcome.usage
+    append_typed(mut out, EnvelopeUsage(steps: use.steps, peakBytes: use.peak_bytes,
+        resultBytes: use.result_bytes, logBytes: use.log_bytes, calls: use.calls), mut scratch)?
+    string.push(mut out, ",\"error\":")
+    append_typed(mut out, er, mut scratch)?
+    string.push(mut out, "}")
+    if string.byte_len(out) > ENVELOPE_BYTES {
+        return Error(())
+    }
+    Ok(take out)
+}
