@@ -15,8 +15,11 @@ pub type Policy: codec + send {
 }
 
 pub fn default_policy() -> Policy {
-    Policy(limits: defaults(), children: lash.ChildPolicy(allow: None, calls: 8u64, running: 4u64),
-        quantum: 1024u32)
+    Policy(
+        limits: defaults(),
+        children: lash.ChildPolicy(allow: None, calls: 8u64, running: 4u64),
+        quantum: 1024u32,
+    )
 }
 
 pub opaque type Tables: shareable + send {
@@ -50,13 +53,13 @@ pub type Start: codec + send {
 
 pub fn install(mut d: store.Declare, mut handles: lash.Handles) -> Result[Tables, store.Error] {
     lash.declare_children(mut d, mut handles)?
-    let codec: std.codec.Codec[Script] = std.codec.of()
-    let runs = store.declare_table(mut d, "codemode.scripts", std.codec.key_bytes(), codec)?
+    let runs: store.TableDecl[Bytes, Script] = store.declare_table(mut d, "codemode.scripts")?
     Ok(Tables(runs: store.finish(mut d, take runs)?))
 }
 
-pub fn tool[G: send, App: inert + send](entry: StaticFn[lash.InsideBody[App]]) -> lash.Tool[G,
-    App] {
+pub fn tool[G: send, App: inert + send](
+    entry: StaticFn[lash.InsideBody[App]],
+) -> lash.Tool[G, App] {
     lash.inside(TOOL_NAME, DESCRIPTION, INPUT, entry)
 }
 
@@ -78,9 +81,15 @@ fn script_key(parent: lash.EffectKey) -> Bytes {
     take key
 }
 
-pub fn start(mut tx: store.Tx, h: lash.Handles, t: Tables, w: lash.Wiring, i: lash.Invoke,
-    policy: Policy, driver: runner.triggers.Entry[lash.EffectKey]) -> Result[lash.Reply,
-    lash.Fault] {
+pub fn start(
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Tables,
+    w: lash.Wiring,
+    i: lash.Invoke,
+    policy: Policy,
+    driver: runner.triggers.Entry[lash.EffectKey],
+) -> Result[lash.Reply, lash.Fault] {
     let source = match decode_source(i.args, policy.limits.source_bytes) {
         Ok(take text) => take text,
         Error(diagnostic) => match envelope(diagnostic) {
@@ -94,9 +103,18 @@ pub fn start(mut tx: store.Tx, h: lash.Handles, t: Tables, w: lash.Wiring, i: la
     let clock = store.info(mut tx)
     let seed = clock.seed
     let at = clock.at
-    let script = Script(version: PROTOCOL, fingerprint: js.codemode_fingerprint(),
-        source: take source, policy: clone(policy), seed: seed, at_ms: at, sealed: None,
-        journal: list.new(), calls: 0u32, frontier_attempts: 0u32)
+    let script = Script(
+        version: PROTOCOL,
+        fingerprint: js.codemode_fingerprint(),
+        source: take source,
+        policy: clone(policy),
+        seed: seed,
+        at_ms: at,
+        sealed: None,
+        journal: list.new(),
+        calls: 0u32,
+        frontier_attempts: 0u32,
+    )
     store.put(mut tx, t.runs, script_key(i.key), script) ?=> |_| Unavailable
     lash.park_children(mut tx, h, w, i.invocation, policy.children, driver) ?=> |_| Unavailable
     Ok(Later)
@@ -122,16 +140,39 @@ pub type DriverReply: codec + send =
     | Done
     | Refused(js.ErrorKind, Option[js.LimitKind])
 
-pub type DriverEntry[H] = StaticFn[fn(mut store.Tx, H, runner.triggers.Attempt, take DriverAsk) ->
-    Result[DriverReply, store.Error]]
+pub type DriverEntry[
+    H,
+] = StaticFn[
+    fn(
+        mut store.Tx,
+        H,
+        runner.triggers.Attempt,
+        take DriverAsk,
+    ) -> Result[DriverReply, store.Error],
+]
 
-pub fn register[G: send, H: shareable + inert + send](mut r: runner.Registry[G, H],
-    entry: DriverEntry[H], n: u64, steps: u64) -> Result[(), runner.RegisterError] {
-    runner.register_attempt(mut r, entry, entry, fn(mut tx: store.Tx, h: H,
-        attempt: runner.triggers.Attempt, take ask: DriverAsk, endpoint: DriverEntry[H]) -> Result[
-        DriverReply, store.Error] {
-        (code.callable(endpoint))(mut tx, h, attempt, take ask)
-    }, n, steps)
+pub fn register[G: send, H: shareable + inert + send](
+    mut r: runner.Registry[G, H],
+    entry: DriverEntry[H],
+    n: u64,
+    steps: u64,
+) -> Result[(), runner.RegisterError] {
+    runner.register_attempt(
+        mut r,
+        entry,
+        entry,
+        fn(
+            mut tx: store.Tx,
+            h: H,
+            attempt: runner.triggers.Attempt,
+            take ask: DriverAsk,
+            endpoint: DriverEntry[H],
+        ) -> Result[DriverReply, store.Error] {
+            (code.callable(endpoint))(mut tx, h, attempt, take ask)
+        },
+        n,
+        steps,
+    )
 }
 
 fn fault(why: lash.Refused) -> Result[DriverReply, store.Error] {
@@ -161,9 +202,15 @@ fn same_batch(first: List[lash.ChildRequest], second: List[lash.ChildRequest]) -
     true
 }
 
-fn opened[G: send, App: inert + send](mut tx: store.Tx, h: lash.Handles, t: Tables, a: lash.Agent[G,
-    App], scope: lash.ChildScope, key: Bytes, mut script: Script) -> Result[DriverReply,
-    store.Error] {
+fn opened[G: send, App: inert + send](
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Tables,
+    a: lash.Agent[G, App],
+    scope: lash.ChildScope,
+    key: Bytes,
+    mut script: Script,
+) -> Result[DriverReply, store.Error] {
     if script.version != PROTOCOL || script.fingerprint != js.codemode_fingerprint() {
         return Ok(Refused(Incompatible, None))
     }
@@ -187,9 +234,15 @@ fn opened[G: send, App: inert + send](mut tx: store.Tx, h: lash.Handles, t: Tabl
             clone(known)
         },
         None => {
-            let session = Start(source: clone(script.source), limits: script.policy.limits,
-                quantum: script.policy.quantum, seed: script.seed, at_ms: script.at_ms,
-                deadline: deadline, bindings: take choices)
+            let session = Start(
+                source: clone(script.source),
+                limits: script.policy.limits,
+                quantum: script.policy.quantum,
+                seed: script.seed,
+                at_ms: script.at_ms,
+                deadline: deadline,
+                bindings: take choices,
+            )
             script.sealed = Some(clone(session))
             take session
         },
@@ -209,16 +262,36 @@ fn result_outcome(out: js.CellOutcome) -> lash.Outcome {
         } else {
             Returned(Inline(string.into_bytes(take json)))
         },
-        Error(_) => Failed(
-            "{\"version\":1,\"ok\":false,\"value\":null,\"logs\":[],\"truncation\":{\"logs\":false,\"diagnostic\":false},\"usage\":{\"steps\":0,\"peakBytes\":0,\"resultBytes\":0,\"logBytes\":0,\"calls\":0},\"error\":{\"kind\":\"internal\",\"name\":\"InternalError\",\"message\":\"Code Mode could not complete.\",\"site\":null,\"stack\":[],\"limit\":null,\"child\":null}}"),
+        Error(
+            _,
+        ) => Failed(
+            "{\"version\":1,\"ok\":false,\"value\":null,\"logs\":[],\"truncation\":{\"logs\":false,\"diagnostic\":false},\"usage\":{\"steps\":0,\"peakBytes\":0,\"resultBytes\":0,\"logBytes\":0,\"calls\":0},\"error\":{\"kind\":\"internal\",\"name\":\"InternalError\",\"message\":\"Code Mode could not complete.\",\"site\":null,\"stack\":[],\"limit\":null,\"child\":null}}",
+        ),
     }
 }
 
-fn terminal[G: send, App: inert + send](mut tx: store.Tx, h: lash.Handles, t: Tables, a: lash.Agent[
-    G, App], w: lash.Wiring, scope: lash.ChildScope, key: Bytes, consumed: u64,
-    outcome: js.CellOutcome) -> Result[DriverReply, store.Error] {
-    match lash.finish_children(mut tx, h, a, w, scope, consumed, outcome.usage.steps,
-        result_outcome(outcome), code.describe(revoked_outcome)) {
+fn terminal[G: send, App: inert + send](
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Tables,
+    a: lash.Agent[G, App],
+    w: lash.Wiring,
+    scope: lash.ChildScope,
+    key: Bytes,
+    consumed: u64,
+    outcome: js.CellOutcome,
+) -> Result[DriverReply, store.Error] {
+    match lash.finish_children(
+        mut tx,
+        h,
+        a,
+        w,
+        scope,
+        consumed,
+        outcome.usage.steps,
+        result_outcome(outcome),
+        code.describe(revoked_outcome),
+    ) {
         Ok(Recorded) => {
             let _ = store.delete(mut tx, t.runs, clone(key))?
             Ok(Done)
@@ -228,9 +301,16 @@ fn terminal[G: send, App: inert + send](mut tx: store.Tx, h: lash.Handles, t: Ta
     }
 }
 
-pub fn advance[G: send, App: inert + send](mut tx: store.Tx, h: lash.Handles, t: Tables,
-    a: lash.Agent[G, App], w: lash.Wiring, binding: StaticFn[lash.InsideBody[App]],
-    attempt: runner.triggers.Attempt, take request: DriverAsk) -> Result[DriverReply, store.Error] {
+pub fn advance[G: send, App: inert + send](
+    mut tx: store.Tx,
+    h: lash.Handles,
+    t: Tables,
+    a: lash.Agent[G, App],
+    w: lash.Wiring,
+    binding: StaticFn[lash.InsideBody[App]],
+    attempt: runner.triggers.Attempt,
+    take request: DriverAsk,
+) -> Result[DriverReply, store.Error] {
     let DriverAsk(parent: parent, command: take command) = take request
     let key = script_key(parent)
     let Some(take found) = store.fetch(tx, t.runs, clone(key))? else {
@@ -326,16 +406,25 @@ fn stopped_message(kind: js.ErrorKind) -> String {
     }
 }
 
-fn call[H](ctx: runner.TriggerContext, entry: DriverEntry[H], parent: lash.EffectKey,
-    take command: DriverCommand) -> Option[DriverReply] waits {
+fn call[H](
+    ctx: runner.TriggerContext,
+    entry: DriverEntry[H],
+    parent: lash.EffectKey,
+    take command: DriverCommand,
+) -> Option[DriverReply] waits {
     let input: std.codec.Codec[DriverAsk] = std.codec.of()
     let output: std.codec.Codec[DriverReply] = std.codec.of()
     let Ok(take key) = runner.attempt_key(entry, input, output) else {
         return None
     }
     let mut bytes_buffer: Bytes = list.new()
-    if let Error(_) = std.codec.encode(input, mut bytes_buffer,
-        DriverAsk(parent: parent, command: take command)) {
+    if let Error(
+        _,
+    ) = std.codec.encode(
+        input,
+        mut bytes_buffer,
+        DriverAsk(parent: parent, command: take command),
+    ) {
         return None
     }
     match runner.trigger_call(ctx, take key, take bytes_buffer) {
@@ -349,17 +438,27 @@ fn call[H](ctx: runner.TriggerContext, entry: DriverEntry[H], parent: lash.Effec
 
 fn failure_outcome(take failure: js.CellFailure) -> js.CellOutcome {
     let js.CellFailure(error: take diagnostic, usage: used, truncation: clipping) = take failure
-    js.CellOutcome(value_json: None, logs: list.new(), error: Some(take diagnostic), usage: used,
-        truncation: clipping)
+    js.CellOutcome(
+        value_json: None,
+        logs: list.new(),
+        error: Some(take diagnostic),
+        usage: used,
+        truncation: clipping,
+    )
 }
 
 fn rejected(reply: lash.ChildDelivery, child_status: js.ChildStatus) -> js.CellReply {
-    Rejected(js.ChildError(id: reply.id.vm, name: clone(reply.name), status: child_status,
-        message: clone(reply.text)))
+    Rejected(js.ChildError(
+        id: reply.id.vm,
+        name: clone(reply.name),
+        status: child_status,
+        message: clone(reply.text),
+    ))
 }
 
-fn guest_reply(reply: lash.ChildDelivery) -> Result[js.CellReply, (js.ErrorKind, Option[
-    js.LimitKind])] {
+fn guest_reply(
+    reply: lash.ChildDelivery,
+) -> Result[js.CellReply, (js.ErrorKind, Option[js.LimitKind])] {
     match reply.status {
         Succeeded => if let Ok(_) = std.json.size(reply.text) {
             Ok(Json(string.into_bytes(clone(reply.text))))
@@ -375,16 +474,28 @@ fn guest_reply(reply: lash.ChildDelivery) -> Result[js.CellReply, (js.ErrorKind,
     }
 }
 
-fn abort[H](ctx: runner.TriggerContext, entry: DriverEntry[H], parent: lash.EffectKey, after: u64,
-    kind: js.ErrorKind, limit: Option[js.LimitKind]) -> lash.Worked waits {
+fn abort[H](
+    ctx: runner.TriggerContext,
+    entry: DriverEntry[H],
+    parent: lash.EffectKey,
+    after: u64,
+    kind: js.ErrorKind,
+    limit: Option[js.LimitKind],
+) -> lash.Worked waits {
     match call(ctx, entry, parent, Abort(after, kind, limit)) {
         Some(Done) => Sent,
         _ => Lost,
     }
 }
 
-fn finish[H](ctx: runner.TriggerContext, entry: DriverEntry[H], key: lash.EffectKey, event: u64,
-    child: u64, take outcome: js.CellOutcome) -> lash.Worked waits {
+fn finish[H](
+    ctx: runner.TriggerContext,
+    entry: DriverEntry[H],
+    key: lash.EffectKey,
+    event: u64,
+    child: u64,
+    take outcome: js.CellOutcome,
+) -> lash.Worked waits {
     match call(ctx, entry, key, Finish(event, child, take outcome)) {
         Some(Done) => Sent,
         Some(Refused(kind, limit)) => abort(ctx, entry, key, child, kind, limit),
@@ -393,8 +504,12 @@ fn finish[H](ctx: runner.TriggerContext, entry: DriverEntry[H], key: lash.Effect
 }
 
 // One granted invocation keeps the VM while runnable and releases it on a durable wait.
-pub fn drive[H](ctx: runner.TriggerContext, clock: Clock, entry: DriverEntry[H],
-    parent: lash.EffectKey) -> lash.Worked waits {
+pub fn drive[H](
+    ctx: runner.TriggerContext,
+    clock: Clock,
+    entry: DriverEntry[H],
+    parent: lash.EffectKey,
+) -> lash.Worked waits {
     let boot = match call(ctx, entry, parent, Open) {
         Some(Started(take params)) => take params,
         Some(Refused(kind, limit)) => return abort(ctx, entry, parent, 0u64, kind, limit),
@@ -406,13 +521,15 @@ pub fn drive[H](ctx: runner.TriggerContext, clock: Clock, entry: DriverEntry[H],
     }
     let program = match js.codemode_compile(boot.source, boot.bindings, boot.limits) {
         Ok(take compiled) => take compiled,
-        Error(take failed) => return finish(ctx, entry, parent, 0u64, 0u64,
-            failure_outcome(take failed)),
+        Error(
+            take failed,
+        ) => return finish(ctx, entry, parent, 0u64, 0u64, failure_outcome(take failed)),
     }
     let mut vm = match js.codemode_start(take program, boot.seed, boot.at_ms) {
         Ok(take machine) => take machine,
-        Error(take failed) => return finish(ctx, entry, parent, 0u64, 0u64,
-            failure_outcome(take failed)),
+        Error(
+            take failed,
+        ) => return finish(ctx, entry, parent, 0u64, 0u64, failure_outcome(take failed)),
     }
     let mut event = 0u64
     let mut after = 0u64
@@ -428,15 +545,18 @@ pub fn drive[H](ctx: runner.TriggerContext, clock: Clock, entry: DriverEntry[H],
                 let mut batch: List[lash.ChildRequest] = list.new()
                 for take intent in take intents {
                     let js.Intent(id: id, name: take name, args_json: take args, ..) = take intent
-                    list.push(mut batch,
-                        lash.ChildRequest(id: id, name: take name, args: take args))
+                    list.push(
+                        mut batch,
+                        lash.ChildRequest(id: id, name: take name, args: take args),
+                    )
                 }
                 match call(ctx, entry, parent, Issue(event, take batch)) {
                     Some(Committed) => {
                         event += 1u64
                     },
-                    Some(Refused(kind, limit)) => return abort(ctx, entry, parent, after, kind,
-                        limit),
+                    Some(
+                        Refused(kind, limit),
+                    ) => return abort(ctx, entry, parent, after, kind, limit),
                     _ => return Lost,
                 }
             },
@@ -444,11 +564,13 @@ pub fn drive[H](ctx: runner.TriggerContext, clock: Clock, entry: DriverEntry[H],
                 Some(Reply(take reply)) => {
                     let value = match guest_reply(reply) {
                         Ok(take supplied) => take supplied,
-                        Error((kind, limit)) => return abort(ctx, entry, parent, after, kind,
-                            limit),
+                        Error(
+                            (kind, limit),
+                        ) => return abort(ctx, entry, parent, after, kind, limit),
                     }
-                    if let Error(_) = js.codemode_deliver(mut vm, reply.id.vm, take value,
-                        reply.at_ms) {
+                    if let Error(
+                        _,
+                    ) = js.codemode_deliver(mut vm, reply.id.vm, take value, reply.at_ms) {
                         return abort(ctx, entry, parent, after, Diverged, None)
                     }
                     event += 1u64

@@ -3,21 +3,46 @@ const SOURCE_BYTES: u64 = 8192u64
 const ENVELOPE_BYTES: u64 = 32768u64
 
 pub fn defaults() -> js.CellLimits {
-    js.CellLimits(steps: 1000000u64, charged_bytes: 8388608u64, source_bytes: SOURCE_BYTES,
-        depth: 64u32, calls: 8u32, wire_bytes: 16384u64, result_bytes: 16384u64, log_bytes: 8192u64,
-        log_count: 64u32, diagnostic_bytes: 4096u64, diagnostic_frames: 12u32)
+    js.CellLimits(
+        steps: 1000000u64,
+        charged_bytes: 8388608u64,
+        source_bytes: SOURCE_BYTES,
+        depth: 64u32,
+        calls: 8u32,
+        wire_bytes: 16384u64,
+        result_bytes: 16384u64,
+        log_bytes: 8192u64,
+        log_count: 64u32,
+        diagnostic_bytes: 4096u64,
+        diagnostic_frames: 12u32,
+    )
 }
 
 fn zero_usage() -> js.CellUsage {
     js.CellUsage(steps: 0u64, peak_bytes: 0u64, result_bytes: 0u64, log_bytes: 0u64, calls: 0u32)
 }
 
-fn refuse(kind: js.ErrorKind, label: String, message: String, limit: Option[js.LimitKind]) ->
-    js.CellOutcome {
-    js.CellOutcome(value_json: None, logs: list.new(), error: Some(js.CellError(kind: kind,
-        name: clone(label), message: clone(message), site: None, stack: list.new(), limit: limit,
-        child: None)), usage: zero_usage(),
-        truncation: js.CellTruncation(logs: false, diagnostic: false))
+fn refuse(
+    kind: js.ErrorKind,
+    label: String,
+    message: String,
+    limit: Option[js.LimitKind],
+) -> js.CellOutcome {
+    js.CellOutcome(
+        value_json: None,
+        logs: list.new(),
+        error: Some(js.CellError(
+            kind: kind,
+            name: clone(label),
+            message: clone(message),
+            site: None,
+            stack: list.new(),
+            limit: limit,
+            child: None,
+        )),
+        usage: zero_usage(),
+        truncation: js.CellTruncation(logs: false, diagnostic: false),
+    )
 }
 
 fn decode_source(raw: Bytes, policy_limit: u64) -> Result[String, js.CellOutcome] {
@@ -25,22 +50,33 @@ fn decode_source(raw: Bytes, policy_limit: u64) -> Result[String, js.CellOutcome
     let Ok(input) = string.from_utf8(clone(raw)) else {
         return Error(refuse(Input, "InputError", "The code argument must be UTF-8.", None))
     }
-    let decoded = std.json.decode(input, fn(text: String, mut cursor: std.json.Cursor) -> Result[
-        Option[String], std.json.Error] {
-        std.json.record_of(text, mut cursor, None, fn(key: String, body: String,
-            mut field: std.json.Cursor, mut source: Option[String]) -> Result[(), std.json.Error] {
-            if key != "code" {
-                return Error(Syntax(0u64))
-            }
-            if let Some(_) = source {
-                return Error(Syntax(0u64))
-            }
-            let mut value = string.new()
-            std.json.read_string(mut value, body, mut field)?
-            source = Some(take value)
-            Ok(())
-        })
-    })
+    let decoded = std.json.decode(
+        input,
+        fn(text: String, mut cursor: std.json.Cursor) -> Result[Option[String], std.json.Error] {
+            std.json.record_of(
+                text,
+                mut cursor,
+                None,
+                fn(
+                    key: String,
+                    body: String,
+                    mut field: std.json.Cursor,
+                    mut source: Option[String],
+                ) -> Result[(), std.json.Error] {
+                    if key != "code" {
+                        return Error(Syntax(0u64))
+                    }
+                    if let Some(_) = source {
+                        return Error(Syntax(0u64))
+                    }
+                    let mut value = string.new()
+                    std.json.read_string(mut value, body, mut field)?
+                    source = Some(take value)
+                    Ok(())
+                },
+            )
+        },
+    )
     let Ok(Some(take source)) = take decoded else {
         return Error(refuse(Input, "InputError", bad, None))
     }
@@ -49,8 +85,12 @@ fn decode_source(raw: Bytes, policy_limit: u64) -> Result[String, js.CellOutcome
         return Error(refuse(Input, "InputError", bad, None))
     }
     if length > order.min(SOURCE_BYTES, policy_limit) {
-        return Error(
-            refuse(Limit, "LimitError", "The source exceeds the UTF-8 byte limit.", Some(Source)))
+        return Error(refuse(
+            Limit,
+            "LimitError",
+            "The source exceeds the UTF-8 byte limit.",
+            Some(Source),
+        ))
     }
     Ok(take source)
 }
@@ -134,15 +174,26 @@ fn status_text(state: js.ChildStatus) -> String {
 }
 
 fn site(viewed: js.CellSite) -> EnvelopeSite {
-    EnvelopeSite(file: clone(viewed.file), line: viewed.line, column: viewed.column,
-        startByte: viewed.start_byte, endByte: viewed.end_byte)
+    EnvelopeSite(
+        file: clone(viewed.file),
+        line: viewed.line,
+        column: viewed.column,
+        startByte: viewed.start_byte,
+        endByte: viewed.end_byte,
+    )
 }
 
 fn shown_error(diagnostic: js.CellError) -> EnvelopeError {
     let mut frames: List[EnvelopeFrame] = list.new()
     for frame in diagnostic.stack {
-        list.push(mut frames, EnvelopeFrame(function: clone(frame.function), site: site(frame.site),
-            async: frame.is_async))
+        list.push(
+            mut frames,
+            EnvelopeFrame(
+                function: clone(frame.function),
+                site: site(frame.site),
+                async: frame.is_async,
+            ),
+        )
     }
     let source = match diagnostic.site {
         Some(found) => Some(site(found)),
@@ -153,13 +204,24 @@ fn shown_error(diagnostic: js.CellError) -> EnvelopeError {
         None => None,
     }
     let child = match diagnostic.child {
-        Some(failure) => Some(EnvelopeChild(id: failure.id, name: clone(failure.name),
-            status: status_text(failure.status))),
+        Some(
+            failure,
+        ) => Some(EnvelopeChild(
+            id: failure.id,
+            name: clone(failure.name),
+            status: status_text(failure.status),
+        )),
         None => None,
     }
-    EnvelopeError(kind: error_kind(diagnostic.kind), name: clone(diagnostic.name),
-        message: clone(diagnostic.message), site: take source, stack: take frames,
-        limit: take limit, child: take child)
+    EnvelopeError(
+        kind: error_kind(diagnostic.kind),
+        name: clone(diagnostic.name),
+        message: clone(diagnostic.message),
+        site: take source,
+        stack: take frames,
+        limit: take limit,
+        child: take child,
+    )
 }
 
 fn append_typed[T: codec](mut out: String, payload: T, mut scratch: Bytes) -> Result[(), ()] {
@@ -195,8 +257,17 @@ fn envelope(outcome: js.CellOutcome) -> Result[String, ()] {
     append_typed(mut out, outcome.truncation, mut scratch)?
     string.push(mut out, ",\"usage\":")
     let use = outcome.usage
-    append_typed(mut out, EnvelopeUsage(steps: use.steps, peakBytes: use.peak_bytes,
-        resultBytes: use.result_bytes, logBytes: use.log_bytes, calls: use.calls), mut scratch)?
+    append_typed(
+        mut out,
+        EnvelopeUsage(
+            steps: use.steps,
+            peakBytes: use.peak_bytes,
+            resultBytes: use.result_bytes,
+            logBytes: use.log_bytes,
+            calls: use.calls,
+        ),
+        mut scratch,
+    )?
     string.push(mut out, ",\"error\":")
     append_typed(mut out, er, mut scratch)?
     string.push(mut out, "}")
