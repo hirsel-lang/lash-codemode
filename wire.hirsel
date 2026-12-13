@@ -225,7 +225,7 @@ fn shown_error(diagnostic: js.CellError) -> EnvelopeError {
 }
 
 fn append_typed[T: codec](mut out: String, payload: T, mut scratch: Bytes) -> Result[(), ()] {
-    let format: std.json.Format[T] = std.json.interop() ?=> |_| ()
+    let format: std.json.Format[T] = std.json.interop(IgnoreUnknown) ?=> |_| ()
     std.json.push_typed(mut out, format, payload, mut scratch) ?=> |_| ()
     Ok(())
 }

@@ -99,6 +99,7 @@ fn model_law(
         cache_read: 0u64,
         cache_write: 0u64,
         reasoning: 0u64,
+        input_excludes_cache: false,
     )
     let mut reports = 0u64
     for message in r.messages {
@@ -356,10 +357,10 @@ fn test_codemode_tool(
     }
     let mut reopened = store.open(tasks, dir, clock, random, settings) ?=> |_| "reopen law store"
     let handles = store.bind_declaration(mut reopened, Open, schema) ?=> |_| "bind law store"
-    let reader = store.reader(reopened, store.READER_PIN_MIN) ?=> |_| "law reader"
+    let reader = store.reader(reopened) ?=> |_| "law reader"
     let snap = store.snapshot(reopened)
     let run = store.get(reader, snap, handles.lash.runs, 0u64) ?=> |_| "run receipt"
-    let reply = store.get(reader, snap, handles.lash.entries, 5u64) ?=> |_| "answer receipt"
+    let reply = lash.read_entry(reader, snap, handles.lash, 5u64) ?=> |_| "answer receipt"
     let writes = store.get(reader, snap, handles.app.writes, 0u64) ?=> |_| "write count"
     let _ = take snap
     let _ = take reader
