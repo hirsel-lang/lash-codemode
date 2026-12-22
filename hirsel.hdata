@@ -1,7 +1,7 @@
 pkg_v1.Package(
     name: "hirsel.ai/lash_codemode",
     version: "1.0.0",
-    min_hirsel: "0.5.2",
+    min_hirsel: "0.6.0",
     description: Some("A bounded JavaScript and TypeScript tool for Lash."),
     charge: ChargeV1,
     sources: [("driver.hirsel", "codemode"), ("wire.hirsel", "codemode")],
@@ -13,11 +13,11 @@ pkg_v1.Package(
             "lash",
             Published(
                 package: "hirsel.ai/lash",
-                major: 1,
-                root: "sha256:795297029aa2613d8bbec6374c61be97f982a1108aeb71f58e8172ab995abf3b",
+                major: 2,
+                root: "sha256:dc1e66a358af139646cff81629583b67c06bb39baabf7b24c2bbbcbf6bcb4cb1",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/lash",
-                    rev: "d33515f9ee588c693ebe9c9ec8ae19112d050a45",
+                    rev: "fce586c9ad9593645f2fdc1c7a811515642b918a",
                     reference: None,
                     dir: Some("harness"),
                 ),
@@ -41,10 +41,10 @@ pkg_v1.Package(
             Published(
                 package: "hirsel.ai/js",
                 major: 1,
-                root: "sha256:effead64d230212bec369a63e63f3cbf67b94e6405ceb824d7980aaddbd3a8e8",
+                root: "sha256:37990673d02333e3e096c95aae0036eb213a9981e044e6720f1cfb61ff203454",
                 locator: Git(
                     url: "https://github.com/hirsel-lang/js",
-                    rev: "28956e17782e5e76fe1cce8040161ce1a72fdf77",
+                    rev: "dac08567803dcce0ddaac988f2952c15826a94a8",
                     reference: None,
                     dir: None,
                 ),

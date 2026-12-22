@@ -64,7 +64,11 @@ fn tool_law(
 
 fn law_agent(app: App) -> lash.Agent[Grants, App] {
     let wiring_app: App = clone(app)
-    let mut a = lash.agent("codemode-law", "scripted", code.describe(model_law), take wiring_app)
+    let mut a = lash.agent(
+        "codemode-law",
+        lash.custom("scripted", code.describe(model_law)),
+        take wiring_app,
+    )
     list.push(mut a.tools, tool(code.describe(tool_law)))
     list.push(
         mut a.tools,
@@ -94,6 +98,7 @@ fn model_law(
         return Error(Rejected("model fence"))
     }
     let used = lash.Usage(
+        known: true,
         input: 10u64,
         output: 5u64,
         cache_read: 0u64,
@@ -123,12 +128,21 @@ fn model_law(
         }
     }
     if reports == 2u64 {
-        return Ok(lash.Answer(text: "finished", calls: list.new(), stop: "end", usage: used))
+        return Ok(lash.Answer(
+            layout: list.new(),
+            prefix: list.new(),
+            text: "finished",
+            calls: list.new(),
+            stop: "end",
+            usage: used,
+        ))
     }
     if reports != 0u64 {
         return Error(Rejected("a Code Mode report is missing"))
     }
     Ok(lash.Answer(
+        layout: list.new(),
+        prefix: list.new(),
         text: "",
         calls: [script_call("script", SCRIPT), script_call("failure", FAILING_SCRIPT)],
         stop: "tool_use",
@@ -323,7 +337,6 @@ fn test_codemode_tool(
         Clock,
         (),
     ] = runner.PlaceConfig(
-        startup: None,
         backing: runner.disk_backing(dir),
         sizes: take sizes,
         selection: Reopen,

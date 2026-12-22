@@ -16,8 +16,12 @@ concurrency:
 
 jobs:
   laws:
-    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@bc18c7becac5a04de9eb28b0ba5f44f36de7d43b
+    uses: hirsel-lang/.github/.github/workflows/package-laws.yml@cb2721d8d03a49262cef300103c831ff777bc34f
     with:
+      tests: . --grant Dir --grant Tasks --grant Clock --grant Random --grant Telemetry --grant Net
+      required: |-
+        hirsel.ai/lash_codemode@1/codemode/test_codemode_tool
+        hirsel.ai/lash_codemode@1/codemode/test_input_checks
       allow: '{".":"Clock"}'
       checks: |
         hirsel lock --locked
